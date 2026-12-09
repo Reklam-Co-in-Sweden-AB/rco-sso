@@ -763,5 +763,124 @@ ok( 1 === preg_match( '/<a class="button button-large"[^>]*action=rco_sso[^>]*ta
 $r = http( 'GET', '/wp-login.php' );
 ok( false === strpos( $r['body'], 'target="_blank"' ) && false === strpos( $r['body'], 'öppnas i en ny flik' ), 'på vanliga inloggningssidan öppnas den i samma flik' );
 
+// === 20. Larm om nya adminkonton (rapporter till CoWeb) ===
+// Rapporterna fångas här i stället för att skickas. $svar styr vad "CoWeb" svarar.
+$rapporter      = array();
+$alla_rapporter = array();
+$svar           = 202;
+add_filter(
+	'pre_http_request',
+	function ( $pre, $args, $url ) use ( &$rapporter, &$alla_rapporter, &$svar ) {
+		if ( RCO_SSO_ALERT_URL !== $url ) {
+			return $pre;
+		}
+		$rapporter[]      = json_decode( $args['body'], true );
+		$alla_rapporter[] = end( $rapporter );
+		return array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => $svar, 'message' => '' ), 'cookies' => array(), 'filename' => null );
+	},
+	10,
+	3
+);
+function typer( $rapporter ) {
+	return array_map( function ( $r ) { return $r['type']; }, $rapporter );
+}
+function logins( $rapport ) {
+	return array_map( function ( $k ) { return $k['login']; }, $rapport['accounts'] );
+}
+
+RCO_SSO_Admin_Watch::flush(); // Händelser från avsnitt 18.
+foreach ( array( 'larm1', 'larm2', 'larm3', 'larmdb', 'larmbyra', 'larmko' ) as $login ) {
+	$gammal = get_user_by( 'login', $login );
+	if ( $gammal ) {
+		wp_delete_user( $gammal->ID );
+	}
+}
+wp_set_current_user( 0 );
+delete_option( RCO_SSO_Admin_Watch::OPTION );
+delete_option( RCO_SSO_Admin_Watch::QUEUE );
+delete_transient( RCO_SSO_Admin_Watch::HEARTBEAT );
+$rapporter = array();
+ok( 0 === strpos( RCO_SSO_ALERT_URL, 'http://127.0.0.1:' ), 'testet rapporterar aldrig till det riktiga CoWeb', RCO_SSO_ALERT_URL );
+
+RCO_SSO_Admin_Watch::check();
+$r = $rapporter[0] ?? array();
+ok( array( 'start' ) === typer( $rapporter ) && in_array( 'kundadmin', logins( $r ), true ) && ! in_array( 'byran', logins( $r ), true ), 'första jämförelsen rapporterar sajtens adminkonton, utan SSO-konton', wp_json_encode( $rapporter ) );
+ok( 1 === ( $r['version'] ?? 0 ) && '127.0.0.1' === ( $r['host'] ?? '' ) && RCO_SSO_VERSION === ( $r['plugin_version'] ?? '' ), 'rapporten har version, värdnamn och pluginets version' );
+$rapporter = array();
+RCO_SSO_Admin_Watch::check();
+ok( array() === $rapporter, 'ingen ändring och färskt livstecken: ingen rapport' );
+delete_transient( RCO_SSO_Admin_Watch::HEARTBEAT );
+RCO_SSO_Admin_Watch::check();
+ok( array( 'livstecken' ) === typer( $rapporter ) && array() === $rapporter[0]['accounts'], 'livstecken när det gått 50 minuter' );
+
+$rapporter = array();
+wp_set_current_user( $kund_id );
+wp_insert_user( array( 'user_login' => 'larm1', 'user_email' => 'larm1@example.com', 'user_pass' => wp_generate_password(), 'role' => 'administrator' ) );
+RCO_SSO_Admin_Watch::flush();
+$r = $rapporter[0] ?? array();
+ok( array( 'handelse' ) === typer( $rapporter ) && array( 'larm1' ) === logins( $r ) && 'created' === $r['accounts'][0]['event'] && 0 === strpos( $r['context']['actor'], 'kundadmin' ), 'kunden skapar ett adminkonto: rapport med vem', wp_json_encode( $rapporter ) );
+
+$rapporter = array();
+wp_set_current_user( 0 );
+$larm2 = wp_insert_user( array( 'user_login' => 'larm2', 'user_email' => 'larm2@example.com', 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) );
+RCO_SSO_Admin_Watch::flush();
+ok( array() === $rapporter, 'nytt konto utan adminbehörighet: ingen rapport' );
+( new WP_User( $larm2 ) )->set_role( 'administrator' );
+wp_insert_user( array( 'user_login' => 'larm3', 'user_email' => 'larm3@example.com', 'user_pass' => wp_generate_password(), 'role' => 'administrator' ) );
+RCO_SSO_Admin_Watch::flush();
+$r = $rapporter[0] ?? array();
+ok( 1 === count( $rapporter ) && array( 'larm2', 'larm3' ) === logins( $r ) && 'role' === $r['accounts'][0]['event'] && 'ingen inloggad användare' === $r['context']['actor'], 'två händelser i samma anrop: en rapport, även utan inloggad användare', wp_json_encode( $rapporter ) );
+$rapporter = array();
+RCO_SSO_Admin_Watch::check();
+ok( array() === $rapporter, 'jämförelsen rapporterar inte igen konton som redan rapporterats' );
+
+// Konto som skrivs direkt i databasen, som ett plugin med säkerhetslucka kan göra.
+$wpdb->insert( $wpdb->users, array( 'user_login' => 'larmdb', 'user_pass' => wp_hash_password( 'x' ), 'user_nicename' => 'larmdb', 'user_email' => 'larmdb@example.com', 'user_registered' => gmdate( 'Y-m-d H:i:s' ), 'display_name' => 'larmdb' ) );
+$larmdb = (int) $wpdb->insert_id;
+$wpdb->insert( $wpdb->usermeta, array( 'user_id' => $larmdb, 'meta_key' => $wpdb->prefix . 'capabilities', 'meta_value' => serialize( array( 'administrator' => true ) ) ) );
+wp_cache_flush();
+RCO_SSO_Admin_Watch::flush();
+ok( array() === $rapporter, 'konto i databasen: ingen rapport från händelserna' );
+RCO_SSO_Admin_Watch::check();
+ok( array( 'dok_upp' ) === typer( $rapporter ) && array( 'larmdb' ) === logins( $rapporter[0] ), 'konto skrivet direkt i databasen: jämförelsen rapporterar', wp_json_encode( $rapporter ) );
+$rapporter = array();
+RCO_SSO_Admin_Watch::check();
+ok( array() === $rapporter, 'konto i databasen rapporteras bara en gång' );
+
+// CoWeb svarar inte: rapporten sparas och skickas vid nästa jämförelse.
+$svar = 503;
+wp_insert_user( array( 'user_login' => 'larmko', 'user_email' => 'larmko@example.com', 'user_pass' => wp_generate_password(), 'role' => 'administrator' ) );
+RCO_SSO_Admin_Watch::flush();
+ok( 1 === count( (array) get_option( RCO_SSO_Admin_Watch::QUEUE ) ), 'rapport som inte gick fram sparas' );
+$svar      = 202;
+$rapporter = array();
+RCO_SSO_Admin_Watch::check();
+ok( array( 'handelse' ) === typer( $rapporter ) && array( 'larmko' ) === logins( $rapporter[0] ) && false === get_option( RCO_SSO_Admin_Watch::QUEUE ), 'sparad rapport skickas vid nästa jämförelse', wp_json_encode( $rapporter ) );
+// CoWeb avvisar (sajten finns inte i registret): sparas inte, den blir inte bättre av att skickas igen.
+$svar = 404;
+delete_transient( RCO_SSO_Admin_Watch::HEARTBEAT );
+RCO_SSO_Admin_Watch::check();
+ok( false === get_option( RCO_SSO_Admin_Watch::QUEUE ), 'avvisad rapport sparas inte' );
+$svar = 202;
+
+// Okopplat konto med byråns adress räknas, SSO-kopplat räknas inte.
+$rapporter = array();
+wp_insert_user( array( 'user_login' => 'larmbyra', 'user_email' => 'larmbyra@reklamco.se', 'user_pass' => wp_generate_password(), 'role' => 'administrator' ) );
+RCO_SSO_Admin_Watch::flush();
+ok( 1 === count( $rapporter ) && array( 'larmbyra' ) === logins( $rapporter[0] ), 'okopplat adminkonto med byråns adress rapporteras' );
+$rapporter = array();
+$s = start();
+list( $r ) = callback( $s, array( 'oid' => 'oid-nyadmin', 'preferred_username' => 'nyadmin@reklamco.se', 'roles' => array( 'wp.admin' ) ) );
+wp_cache_flush();
+RCO_SSO_Admin_Watch::check();
+ok( '' === error_code( $r ) && ! in_array( 'dok_upp', typer( $rapporter ), true ), 'ny personal som loggar in med SSO som admin: inget larm', error_code( $r ) . ' ' . wp_json_encode( $rapporter ) );
+ok( (bool) wp_next_scheduled( RCO_SSO_Admin_Watch::CRON ), 'jämförelsen är schemalagd' );
+wp_delete_user( get_user_by( 'email', 'nyadmin@reklamco.se' )->ID );
+
+// Rapporterna sparas för kontroll mot CoWebs format (se README).
+if ( getenv( 'RAPPORT_FIL' ) ) {
+	file_put_contents( getenv( 'RAPPORT_FIL' ), wp_json_encode( $alla_rapporter ) );
+}
+
 echo "\n" . ( $fail ? "$fail av $n tester misslyckades" : "Alla $n tester gick igenom" ) . "\n";
 exit( $fail ? 1 : 0 );

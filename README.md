@@ -22,8 +22,9 @@ Bakgrund, beslut och designspec finns i det interna repot `rco-sso-docs`.
 | Sessioner | Personal loggas ut efter 10 timmar. När pluginet aktiveras avslutas alla sessioner för personalkonton, så att ingen gammal inloggning lever kvar. |
 | Uppräkningsskydd | Personalens konton göms från author-arkiv, från sitemappen över författare (WordPress egen och Yoasts) och från REST för utloggade och konton som inte får redigera inlägg. Fel lösenord och "Glömt lösenord" svarar för ett personalkonto som för ett konto som inte finns. Kundens egna konton rörs inte. Svarstiden kan fortfarande skilja ett befintligt konto från ett okänt, som i WordPress i övrigt. |
 | Spårning av bakdörrskonton | När ett personalkonto skapar ett konto med adminbehörighet, ger ett konto en roll med adminbehörighet, byter lösenord eller e-post på ett sådant konto eller skapar ett applikationslösenord åt det, antecknas vem och när på det kontot. Det syns i kolumnen "Ändrat av personal" och i vyn "Ändrade av personal" i användarlistan, och hela historiken på kontots profilsida. Ändringar på personalkonton och på det egna kontot antecknas inte. Högst 20 anteckningar per konto. Det stoppar inte en administratör som installerar egen kod, men gör den enkla vägen synlig, se Rutin när någon slutar. |
+| Larm om nya adminkonton | Varje nytt adminkonto, och varje konto som får en roll med adminbehörighet, rapporteras till CoWeb (`RCO_SSO_ALERT_URL`), oavsett vem som gjorde det. CoWeb sparar larmet och mejlar CoWebs administratörer. Rapporten säger hur det gick till (adminpanelen, REST, XML-RPC, WP-CLI, schemalagd körning), vem som var inloggad, IP-adress och anropad adress. Varje timme, och högst var tionde minut i adminpanelen, jämförs sajtens adminkonton med de kända, så att även konton som skrivits direkt i databasen larmas. Första gången rapporteras sajtens alla adminkonton. Jämförelsen skickar också ett livstecken, och CoWeb larmar när en sajt inte har hörts av på ett dygn. En rapport som inte går fram sparas och skickas vid nästa jämförelse. SSO-kopplade konton räknas inte, eftersom de bara kan logga in via Microsoft. Rapporterna är inte signerade, så ett larm kan vara falskt: kontrollera sajten innan du agerar. |
 | Logga in igen | I WordPress ruta för "logga in igen" i adminpanelen öppnar knappen inloggningen i en ny flik, eftersom Microsoft inte kan visas i en ram. Rutan stängs av WordPress när inloggningen är klar. |
-| Uppdateringar | Nya versioner hämtas från releaserna i det här repot och installeras bara om releasen är signerad med byråns signeringsnyckel (Ed25519). Det som signeras är `rco-sso|<version>|<sha256 av zip>`, så en gammal zip kan inte publiceras som en ny version. Den publika nyckeln står i `RCO_SSO_RELEASE_PUBLIC_KEY`. Saknas den installeras inga uppdateringar alls. Saknar servern PHP-tillägget sodium används WordPress eget bibliotek för kontrollen (från 0.7.2). |
+| Uppdateringar | Nya versioner hämtas via CoWeb (`sso.reklamco.se/api/wp-sso/release`), som hämtar releaserna från det här repot med en läsnyckel som bara finns i Vercel. Repot kan därför vara privat. En release installeras bara om den är signerad med byråns signeringsnyckel (Ed25519), så CoWeb behöver inte vara betrott för uppdateringarna. Det som signeras är `rco-sso|<version>|<sha256 av zip>`, så en gammal zip kan inte publiceras som en ny version. Den publika nyckeln står i `RCO_SSO_RELEASE_PUBLIC_KEY`. Saknas den installeras inga uppdateringar alls. Saknar servern PHP-tillägget sodium används WordPress eget bibliotek för kontrollen (från 0.7.2). Till och med 0.7.6 hämtades uppdateringarna direkt från GitHub. |
 
 Kundernas användare påverkas inte. Pluginet skriver aldrig ut något i sidinnehållet, så Beaver Builder och Gutenberg påverkas inte.
 
@@ -72,7 +73,9 @@ Den privata nyckeln skrivs till filen och visas aldrig. Lägg den i byråns lös
    Skriptet kontrollerar att arbetsmappen är ren och pushad och att versionen stämmer, kör tokentesterna, bygger zip-filen med `git archive` (utan `tests/` och `scripts/`), signerar den, kontrollerar att nyckeln hör ihop med den publika i pluginet och publicerar releasen.
 4. Radera nyckelfilen.
 
-Sajterna ser uppdateringen inom sex timmar.
+Sajterna ser uppdateringen inom sex timmar. CoWeb cachar svaret i tio minuter.
+
+**Repot privat:** från 0.8.0 hämtar sajterna releaserna via CoWeb. Gör repot privat först när alla sajter kör 0.8.0 eller senare, och sätt `WP_SSO_GITHUB_TOKEN` i Vercel innan dess: en fine-grained token med läsrätt till Contents på bara det här repot. Sajter på 0.7.6 eller äldre hämtar direkt från GitHub och slutar få uppdateringar när repot blir privat. De uppdateras för hand via WP Toolkit.
 
 ## Rutin när någon slutar
 
@@ -95,18 +98,18 @@ php tests/test-token.php
 php tests/test-updater.php
 ```
 
-Hela inloggningen testas mot en lokal WordPress (`tests/test-e2e.php`, 161 tester). Testet ställer i ordning sitt utgångsläge själv och kan köras flera gånger mot samma installation. En egen testnyckel läggs i transienten för Microsofts nycklar, så inget går mot Microsoft eller CoWeb. Uppsättning:
+Hela inloggningen testas mot en lokal WordPress (`tests/test-e2e.php`, 179 tester). Testet ställer i ordning sitt utgångsläge själv och kan köras flera gånger mot samma installation. En egen testnyckel läggs i transienten för Microsofts nycklar, så inget går mot Microsoft eller CoWeb. Uppsättning:
 
 1. Ladda ner WordPress, WP-CLI och pluginet SQLite Database Integration, och lägg `db.copy` från pluginet som `wp-content/db.php`.
 2. Länka in pluginet: `ln -s <rco-sso> wp-content/plugins/rco-sso`.
 3. `wp config create` med `RCO_SSO_TENANT_ID` = `11111111-2222-3333-4444-555555555555`, `RCO_SSO_CLIENT_ID` = `aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee` och `WP_ENVIRONMENT_TYPE` = `local`.
 4. `wp core install --url=http://127.0.0.1:8099 --admin_user=kundadmin --admin_password=kundpass123 …`, `wp plugin activate rco-sso` och `wp user create byran byran@reklamco.se --role=administrator`.
 5. Kopiera `tests/fixtures/bb-ai-simulator.php` till `wp-content/mu-plugins/`. Den gör det Beaver Builder AI gör med sina token och får aldrig ligga på en riktig sajt.
-6. Spärrlistan serveras lokalt: `wp config set RCO_SSO_BLOCKLIST_URL 'http://127.0.0.1:8098/sparrade.json' --type=constant` och `php -S 127.0.0.1:8098 -t <tom mapp>`. Testet skriver listan i mappen.
+6. Spärrlistan serveras lokalt: `wp config set RCO_SSO_BLOCKLIST_URL 'http://127.0.0.1:8098/sparrade.json' --type=constant` och `php -S 127.0.0.1:8098 -t <tom mapp>`. Testet skriver listan i mappen. Larmen ska inte gå till det riktiga CoWeb: `wp config set RCO_SSO_ALERT_URL 'http://127.0.0.1:8098/larm' --type=constant`. Testet kontrollerar det.
 7. Uppdateraren testas mot en låtsas-GitHub i samma mapp: skapa en testnyckel med `php scripts/ny-signeringsnyckel.php <testnyckel>` och sätt `RCO_SSO_RELEASE_PUBLIC_KEY` till den publika, `RCO_SSO_UPDATE_API` till `http://127.0.0.1:8098/release.json` och `RCO_SSO_UPDATE_DOWNLOAD_PREFIX` till `http://127.0.0.1:8098/dl/` i `wp-config.php`.
 8. `php -S 127.0.0.1:8099 -t <wordpress>` och sedan `BLOCKLIST_DIR=<tom mapp> UPDATE_KEY=<testnyckel> php tests/test-e2e.php <wordpress>`.
 
-Senast körd 2026-12-09 mot WordPress 7.2 och PHP 8.5: alla 161 gick igenom.
+Senast körd 2026-12-09 mot WordPress 7.2 och PHP 8.5: alla 179 gick igenom. Med `RAPPORT_FIL=<fil>` sparar testet larmrapporterna, så att de kan kontrolleras mot `tolkaRapport()` i CoWeb.
 
 ### Testchecklista på testsajten
 
@@ -123,6 +126,8 @@ Senast körd 2026-12-09 mot WordPress 7.2 och PHP 8.5: alla 161 gick igenom.
 - [ ] MCP (Beaver Builder AI): revisionen står på det personliga kontot.
 - [ ] Rutan "logga in igen": låt sessionen gå ut med en sida öppen i adminpanelen, logga in via knappen i den nya fliken och kontrollera att rutan stängs.
 - [ ] Spårningen: skapa ett adminkonto som personal och kontrollera att det syns under "Ändrade av personal".
+- [ ] Larmet: mejlet "Bevakning av adminkonton startad" kommer från CoWeb efter uppdateringen, och ett nytt adminkonto ger ett mejl. Sajten ska få en tid under "Senaste rapport" i `coweb.wp_sites.last_report_at`.
+- [ ] Uppdateringen: efter 0.8.0 visar sajten nästa version via CoWeb, även när repot är privat.
 - [ ] 30-dagarsregeln: sätt `rco_sso_last_login` och `rco_sso_linked` 31 dagar bakåt och kontrollera att MCP nekas och fungerar igen efter en SSO-inloggning.
 - [ ] Safari, Firefox med strikt spårningsskydd, Chrome och mobil.
 

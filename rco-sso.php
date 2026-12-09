@@ -43,19 +43,26 @@ defined( 'RCO_SSO_RELAY_URL' ) || define( 'RCO_SSO_RELAY_URL', 'https://sso.rekl
 defined( 'RCO_SSO_BLOCKLIST_URL' ) || define( 'RCO_SSO_BLOCKLIST_URL', 'https://sso.reklamco.se/api/wp-sso/sparrade' );
 
 /**
+ * Larmen om nya adminkonton och sajtens livstecken går till CoWeb, som
+ * sparar dem och mejlar byråns administratörer.
+ */
+defined( 'RCO_SSO_ALERT_URL' ) || define( 'RCO_SSO_ALERT_URL', 'https://sso.reklamco.se/api/wp-sso/larm' );
+
+/**
  * Version och fil, för uppdateraren.
  */
 const RCO_SSO_VERSION = '0.7.6';
 const RCO_SSO_FILE    = __FILE__;
 
 /*
- * Uppdateringar från GitHub. Den publika nyckeln verifierar att en release är
- * signerad med byråns privata signeringsnyckel. Tom = inga uppdateringar alls.
- * API-adressen och nedladdningsprefixet kan bara ändras för test.
+ * Uppdateringar via CoWeb, som hämtar releaserna från det privata GitHub-repot.
+ * Den publika nyckeln verifierar att en release är signerad med byråns privata
+ * signeringsnyckel, så CoWeb behöver inte vara betrott för uppdateringarna.
+ * Tom nyckel = inga uppdateringar alls. Adresserna kan bara ändras för test.
  */
 defined( 'RCO_SSO_RELEASE_PUBLIC_KEY' ) || define( 'RCO_SSO_RELEASE_PUBLIC_KEY', 'Sb33fWM/XSRcNV3eUSr/5PbVtwjftXpE90XYoyRolQ8=' );
-defined( 'RCO_SSO_UPDATE_API' ) || define( 'RCO_SSO_UPDATE_API', 'https://api.github.com/repos/Reklam-Co-in-Sweden-AB/rco-sso/releases/latest' );
-defined( 'RCO_SSO_UPDATE_DOWNLOAD_PREFIX' ) || define( 'RCO_SSO_UPDATE_DOWNLOAD_PREFIX', 'https://github.com/Reklam-Co-in-Sweden-AB/rco-sso/releases/download/' );
+defined( 'RCO_SSO_UPDATE_API' ) || define( 'RCO_SSO_UPDATE_API', 'https://sso.reklamco.se/api/wp-sso/release' );
+defined( 'RCO_SSO_UPDATE_DOWNLOAD_PREFIX' ) || define( 'RCO_SSO_UPDATE_DOWNLOAD_PREFIX', 'https://sso.reklamco.se/api/wp-sso/release/' );
 
 /**
  * Domänen som räknas som personal. Konton med den här domänen måste logga in via SSO.
@@ -129,9 +136,11 @@ require_once __DIR__ . '/includes/class-rco-sso-blocklist.php';
 require_once __DIR__ . '/includes/class-rco-sso-login.php';
 require_once __DIR__ . '/includes/rules.php';
 require_once __DIR__ . '/includes/class-rco-sso-audit.php';
+require_once __DIR__ . '/includes/class-rco-sso-admin-watch.php';
 require_once __DIR__ . '/includes/class-rco-sso-updater.php';
 
 register_activation_hook( __FILE__, 'rco_sso_activate' );
+register_deactivation_hook( __FILE__, array( 'RCO_SSO_Admin_Watch', 'unschedule' ) );
 
 /**
  * Vid aktivering: avsluta alla inloggade sessioner för personalkonton.
@@ -157,4 +166,5 @@ RCO_SSO_Updater::init();
 if ( rco_sso_is_configured() ) {
 	RCO_SSO_Login::init();
 	RCO_SSO_Audit::init();
+	RCO_SSO_Admin_Watch::init();
 }

@@ -34,6 +34,10 @@ class RCO_SSO_Audit {
 	// Så många anteckningar sparas per konto. De äldsta försvinner först.
 	const MAX_ENTRIES = 20;
 
+	// Behörigheter som räknas som adminbehörighet. Avgörs av behörigheterna,
+	// inte rollens namn, så att egna roller med samma rättigheter också räknas.
+	const PRIVILEGED_CAPS = array( 'manage_options', 'edit_users', 'promote_users' );
+
 	/**
 	 * Skapas ett konto i det här anropet? Då antecknas rollen som en del av
 	 * skapandet i stället för som en egen ändring.
@@ -85,6 +89,7 @@ class RCO_SSO_Audit {
 		self::$creating = false;
 		if ( self::is_privileged_user( $user_id ) ) {
 			self::record( $user_id, 'created' );
+			RCO_SSO_Admin_Watch::event( $user_id, 'created' );
 		}
 	}
 
@@ -108,6 +113,7 @@ class RCO_SSO_Audit {
 			}
 		}
 		self::record( $user_id, 'role', $role );
+		RCO_SSO_Admin_Watch::event( $user_id, 'role', $role );
 	}
 
 	/**
@@ -188,15 +194,22 @@ class RCO_SSO_Audit {
 	}
 
 	/**
-	 * Ger rollen adminbehörighet? Avgörs av behörigheterna, inte namnet, så
-	 * att egna roller med samma rättigheter också räknas.
+	 * Ger rollen adminbehörighet?
 	 *
 	 * @param string $role Roll.
 	 * @return bool
 	 */
-	private static function is_privileged_role( $role ) {
+	public static function is_privileged_role( $role ) {
 		$role = get_role( (string) $role );
-		return $role && ( $role->has_cap( 'manage_options' ) || $role->has_cap( 'edit_users' ) || $role->has_cap( 'promote_users' ) );
+		if ( ! $role ) {
+			return false;
+		}
+		foreach ( self::PRIVILEGED_CAPS as $cap ) {
+			if ( $role->has_cap( $cap ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -205,9 +218,28 @@ class RCO_SSO_Audit {
 	 * @param WP_User|int $user Konto.
 	 * @return bool
 	 */
-	private static function is_privileged_user( $user ) {
+	public static function is_privileged_user( $user ) {
 		$user = $user instanceof WP_User ? $user : get_userdata( (int) $user );
-		return $user && ( user_can( $user, 'manage_options' ) || user_can( $user, 'edit_users' ) || user_can( $user, 'promote_users' ) );
+		if ( ! $user ) {
+			return false;
+		}
+		foreach ( self::PRIVILEGED_CAPS as $cap ) {
+			if ( user_can( $user, $cap ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Namnet på en roll, översatt.
+	 *
+	 * @param string $role Roll.
+	 * @return string
+	 */
+	public static function role_name( $role ) {
+		$roles = wp_roles()->get_names();
+		return isset( $roles[ $role ] ) ? translate_user_role( $roles[ $role ] ) : (string) $role;
 	}
 
 	/**
@@ -217,8 +249,7 @@ class RCO_SSO_Audit {
 	 * @return string
 	 */
 	private static function describe( $entry ) {
-		$roles = wp_roles()->get_names();
-		$role  = isset( $entry['detail'], $roles[ $entry['detail'] ] ) ? translate_user_role( $roles[ $entry['detail'] ] ) : (string) ( $entry['detail'] ?? '' );
+		$role  = self::role_name( (string) ( $entry['detail'] ?? '' ) );
 		$texts = array(
 			'created'      => __( 'Skapade kontot', 'rco-sso' ),
 			/* translators: %s: roll */
