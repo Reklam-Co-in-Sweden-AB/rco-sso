@@ -128,6 +128,7 @@ require_once __DIR__ . '/includes/class-rco-sso-accounts.php';
 require_once __DIR__ . '/includes/class-rco-sso-blocklist.php';
 require_once __DIR__ . '/includes/class-rco-sso-login.php';
 require_once __DIR__ . '/includes/rules.php';
+require_once __DIR__ . '/includes/class-rco-sso-audit.php';
 require_once __DIR__ . '/includes/class-rco-sso-updater.php';
 
 register_activation_hook( __FILE__, 'rco_sso_activate' );
@@ -155,4 +156,5 @@ RCO_SSO_Updater::init();
 
 if ( rco_sso_is_configured() ) {
 	RCO_SSO_Login::init();
+	RCO_SSO_Audit::init();
 }

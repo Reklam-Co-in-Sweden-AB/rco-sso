@@ -672,5 +672,96 @@ try {
 	update_option( 'siteurl', $siteurl );
 }
 
+// === 18. Spårning av bakdörrskonton ===
+// Rensa det som en tidigare körning lämnat kvar.
+foreach ( array( 'bakdorr', 'kundred', 'kollega', 'kundred2' ) as $login ) {
+	$gammal = get_user_by( 'login', $login );
+	if ( $gammal ) {
+		wp_delete_user( $gammal->ID );
+	}
+}
+$kund_id = get_user_by( 'login', 'kundadmin' )->ID;
+delete_user_meta( $kund_id, RCO_SSO_Audit::META );
+$byran_id  = get_user_by( 'email', 'byran@reklamco.se' )->ID;
+$kollega   = wp_insert_user( array( 'user_login' => 'kollega', 'user_email' => 'kollega@reklamco.se', 'user_pass' => wp_generate_password(), 'role' => 'editor' ) );
+
+function senaste( $user_id ) {
+	$e = RCO_SSO_Audit::entries( $user_id );
+	return $e ? end( $e ) : array();
+}
+
+wp_set_current_user( $byran_id );
+$bakdorr = wp_insert_user( array( 'user_login' => 'bakdorr', 'user_email' => 'bakdorr@example.com', 'user_pass' => wp_generate_password(), 'role' => 'administrator' ) );
+$e       = RCO_SSO_Audit::entries( $bakdorr );
+ok( 1 === count( $e ) && 'created' === $e[0]['what'] && 'byran@reklamco.se' === $e[0]['by'] && 'oid-byran' === $e[0]['by_oid'], 'personal skapar adminkonto: en anteckning med vem', wp_json_encode( $e ) );
+
+$kundred = wp_insert_user( array( 'user_login' => 'kundred', 'user_email' => 'kundred@example.com', 'user_pass' => wp_generate_password(), 'role' => 'editor' ) );
+ok( array() === RCO_SSO_Audit::entries( $kundred ), 'personal skapar redaktör: ingen anteckning' );
+( new WP_User( $kundred ) )->set_role( 'administrator' );
+$e = senaste( $kundred );
+ok( 'role' === ( $e['what'] ?? '' ) && 'administrator' === $e['detail'], 'personal gör redaktör till administratör: antecknas', wp_json_encode( $e ) );
+( new WP_User( $kundred ) )->set_role( 'administrator' );
+ok( 1 === count( RCO_SSO_Audit::entries( $kundred ) ), 'samma roll igen: ingen ny anteckning' );
+
+wp_update_user( array( 'ID' => $kund_id, 'user_pass' => 'nytt-lösenord-123' ) );
+$e = RCO_SSO_Audit::entries( $kund_id );
+ok( 1 === count( $e ) && 'password' === $e[0]['what'], 'personal byter lösenord på kundens admin: antecknas en gång', wp_json_encode( $e ) );
+wp_update_user( array( 'ID' => $kund_id, 'user_email' => 'kund2@example.com' ) );
+ok( 'email' === ( senaste( $kund_id )['what'] ?? '' ), 'personal byter e-post på kundens admin: antecknas' );
+WP_Application_Passwords::create_new_application_password( $kund_id, array( 'name' => 'bakdörr' ) );
+ok( 'app_password' === ( senaste( $kund_id )['what'] ?? '' ), 'personal skapar applikationslösenord åt kundens admin: antecknas' );
+
+$kundred2 = wp_insert_user( array( 'user_login' => 'kundred2', 'user_email' => 'kundred2@example.com', 'user_pass' => wp_generate_password(), 'role' => 'editor' ) );
+( new WP_User( $kundred2 ) )->add_role( 'administrator' );
+$e = RCO_SSO_Audit::entries( $kundred2 );
+ok( 1 === count( $e ) && 'role' === $e[0]['what'], 'personal lägger till adminroll vid sidan av redaktör: antecknas en gång', wp_json_encode( $e ) );
+( new WP_User( $kundred2 ) )->add_role( 'editor' );
+ok( 1 === count( RCO_SSO_Audit::entries( $kundred2 ) ), 'roll utan adminbehörighet: ingen ny anteckning' );
+
+wp_set_current_user( $byran_id );
+( new WP_User( $kollega ) )->set_role( 'administrator' );
+ok( array() === RCO_SSO_Audit::entries( $kollega ), 'ändring på ett personalkonto: ingen anteckning' );
+
+wp_set_current_user( $kund_id );
+$fore = count( RCO_SSO_Audit::entries( $bakdorr ) );
+wp_set_password( wp_generate_password(), $bakdorr );
+ok( count( RCO_SSO_Audit::entries( $bakdorr ) ) === $fore, 'kundens egen ändring: ingen anteckning' );
+wp_set_current_user( 0 );
+wp_set_password( wp_generate_password(), $bakdorr );
+ok( count( RCO_SSO_Audit::entries( $bakdorr ) ) === $fore, 'ändring utan inloggad användare: ingen anteckning' );
+
+wp_set_current_user( $byran_id );
+for ( $i = 0; $i < 25; $i++ ) {
+	wp_set_password( wp_generate_password(), $bakdorr );
+}
+$e = RCO_SSO_Audit::entries( $bakdorr );
+ok( RCO_SSO_Audit::MAX_ENTRIES === count( $e ) && 'password' === end( $e )['what'], 'högst ' . RCO_SSO_Audit::MAX_ENTRIES . ' anteckningar, de nyaste sparas', (string) count( $e ) );
+wp_set_current_user( 0 );
+
+$kol = RCO_SSO_Audit::render_column( '', 'rco_sso_changes', $kund_id );
+ok( false !== strpos( $kol, 'Skapade ett applikationslösenord' ) && false !== strpos( $kol, 'byran@reklamco.se' ) && false !== strpos( $kol, 'och 2 till' ), 'kolumnen visar senaste ändringen och antalet till', $kol );
+ok( '' === RCO_SSO_Audit::render_column( '', 'rco_sso_changes', $kollega ), 'kolumnen är tom för konton utan anteckningar' );
+
+// I adminpanelen, som personal med adminroll.
+$s = start();
+list( $r ) = callback( $s, array( 'oid' => 'oid-byran', 'preferred_username' => 'byran@reklamco.se', 'roles' => array( 'wp.admin' ) ) );
+$admin_cookies = $r['cookies'];
+$r = http( 'GET', '/wp-admin/users.php?rco_sso_changes=1', null, $admin_cookies );
+ok( 200 === $r['status'] && false !== strpos( $r['body'], 'Ändrade av personal' ) && false !== strpos( $r['body'], 'Ändrat av personal' ), 'användarlistan har vyn och kolumnen', (string) $r['status'] );
+ok( false !== strpos( $r['body'], '>bakdorr<' ) && false !== strpos( $r['body'], '>kundred<' ) && false === strpos( $r['body'], '>kollega<' ), 'vyn visar bara ändrade konton' );
+$r = http( 'GET', '/wp-admin/user-edit.php?user_id=' . $bakdorr, null, $admin_cookies );
+ok( 200 === $r['status'] && false !== strpos( $r['body'], 'id="rco-sso-changes"' ) && false !== strpos( $r['body'], 'Bytte lösenord' ), 'profilsidan visar historiken', (string) $r['status'] );
+
+// Återställ kundens admin för nästa körning.
+wp_update_user( array( 'ID' => $kund_id, 'user_pass' => 'kundpass123', 'user_email' => 'kund@example.com' ) );
+WP_Application_Passwords::delete_all_application_passwords( $kund_id );
+delete_user_meta( $kund_id, RCO_SSO_Audit::META );
+
+// === 19. Rutan "logga in igen" i adminpanelen ===
+$r = http( 'GET', '/wp-login.php?interim-login=1' );
+ok( 1 === preg_match( '/<a class="button button-large"[^>]*action=rco_sso[^>]*target="_blank" rel="noopener"/', $r['body'] ) && false !== strpos( $r['body'], 'öppnas i en ny flik' ), 'i rutan öppnas inloggningen i en ny flik' );
+$r = http( 'GET', '/wp-login.php' );
+ok( false === strpos( $r['body'], 'target="_blank"' ) && false === strpos( $r['body'], 'öppnas i en ny flik' ), 'på vanliga inloggningssidan öppnas den i samma flik' );
+
 echo "\n" . ( $fail ? "$fail av $n tester misslyckades" : "Alla $n tester gick igenom" ) . "\n";
 exit( $fail ? 1 : 0 );

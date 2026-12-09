@@ -40,11 +40,25 @@ class RCO_SSO_Login {
 		if ( ! empty( $_REQUEST['redirect_to'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			$args['redirect_to'] = rawurlencode( wp_unslash( $_REQUEST['redirect_to'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		}
+
+		// Rutan "logga in igen" i adminpanelen visar inloggningssidan i en ram,
+		// och Microsoft går inte att visa i en ram. Där öppnas inloggningen i en
+		// ny flik, som WordPress själv gör när ramen inte fungerar. Rutan stängs
+		// av WordPress när inloggningen är klar.
+		$interim = isset( $_REQUEST['interim-login'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+
 		printf(
-			'<p class="rco-sso-button" style="margin:0 0 16px"><a class="button button-large" style="display:block;text-align:center" href="%s">%s</a></p>',
+			'<p class="rco-sso-button" style="margin:0 0 16px"><a class="button button-large" style="display:block;text-align:center" href="%s"%s>%s</a></p>',
 			esc_url( add_query_arg( $args, wp_login_url() ) ),
+			$interim ? ' target="_blank" rel="noopener"' : '',
 			esc_html__( 'Logga in med Reklam & Co', 'rco-sso' )
 		);
+		if ( $interim ) {
+			printf(
+				'<p class="rco-sso-interim" style="margin:0 0 16px">%s</p>',
+				esc_html__( 'Inloggningen öppnas i en ny flik. När du har loggat in kan du stänga den och fortsätta här.', 'rco-sso' )
+			);
+		}
 	}
 
 	/**

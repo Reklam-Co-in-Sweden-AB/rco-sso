@@ -21,6 +21,8 @@ Bakgrund, beslut och designspec finns i det interna repot `rco-sso-docs`.
 | Spärrlista | Inloggning kräver att listan har kunnat hämtas minst en gång. Personer som CoWeb har spärrat (`https://sso.reklamco.se/api/wp-sso/sparrade`) förlorar roll, applikationslösenord och sessioner vid nästa API-anrop, inloggning eller sidvisning, och kan inte logga in. Listan innehåller bara hashar av `oid` och UPN, men de är osaltade och går att räkna fram för den som har en lista över personalens namn. Den cachas i fem minuter. Spärrarna kan bara neka; markeringen av utvecklingssajter öppnar för applikationslösenord. Går den inte att hämta gäller den senast hämtade. Rollen kommer tillbaka vid nästa inloggning när spärren tagits bort. Gäller bara SSO-kopplade konton. |
 | Sessioner | Personal loggas ut efter 10 timmar. När pluginet aktiveras avslutas alla sessioner för personalkonton, så att ingen gammal inloggning lever kvar. |
 | Uppräkningsskydd | Personalens konton göms från author-arkiv, från sitemappen över författare (WordPress egen och Yoasts) och från REST för utloggade och konton som inte får redigera inlägg. Fel lösenord och "Glömt lösenord" svarar för ett personalkonto som för ett konto som inte finns. Kundens egna konton rörs inte. Svarstiden kan fortfarande skilja ett befintligt konto från ett okänt, som i WordPress i övrigt. |
+| Spårning av bakdörrskonton | När ett personalkonto skapar ett konto med adminbehörighet, ger ett konto en roll med adminbehörighet, byter lösenord eller e-post på ett sådant konto eller skapar ett applikationslösenord åt det, antecknas vem och när på det kontot. Det syns i kolumnen "Ändrat av personal" och i vyn "Ändrade av personal" i användarlistan, och hela historiken på kontots profilsida. Ändringar på personalkonton och på det egna kontot antecknas inte. Högst 20 anteckningar per konto. Det stoppar inte en administratör som installerar egen kod, men gör den enkla vägen synlig, se Rutin när någon slutar. |
+| Logga in igen | I WordPress ruta för "logga in igen" i adminpanelen öppnar knappen inloggningen i en ny flik, eftersom Microsoft inte kan visas i en ram. Rutan stängs av WordPress när inloggningen är klar. |
 | Uppdateringar | Nya versioner hämtas från releaserna i det här repot och installeras bara om releasen är signerad med byråns signeringsnyckel (Ed25519). Det som signeras är `rco-sso|<version>|<sha256 av zip>`, så en gammal zip kan inte publiceras som en ny version. Den publika nyckeln står i `RCO_SSO_RELEASE_PUBLIC_KEY`. Saknas den installeras inga uppdateringar alls. Saknar servern PHP-tillägget sodium används WordPress eget bibliotek för kontrollen (från 0.7.2). |
 
 Kundernas användare påverkas inte. Pluginet skriver aldrig ut något i sidinnehållet, så Beaver Builder och Gutenberg påverkas inte.
@@ -72,6 +74,13 @@ Den privata nyckeln skrivs till filen och visas aldrig. Lägg den i byråns lös
 
 Sajterna ser uppdateringen inom sex timmar.
 
+## Rutin när någon slutar
+
+1. Ta bort personens tilldelning i Entra och spärra personen i CoWeb. Kopplade konton förlorar då roll, applikationslösenord och sessioner.
+2. Gå igenom sajterna med pluginet. Öppna Användare → "Ändrade av personal" och titta efter personens adress. Vyn syns bara om det finns något att visa.
+3. För varje konto som personen har skapat eller ändrat: ta bort det om det inte behövs, annars byt lösenord och kontrollera e-postadressen och applikationslösenorden.
+4. Kontrollera också att nödkontot har en adress utanför `@reklamco.se` och att ingen har lagt till ett applikationslösenord på det.
+
 ## Nödläge
 
 - **Entra eller CoWeb ligger nere:** logga in med WP Toolkits inloggningsknapp. Den loggar in som nödkontot och går inte via Microsoft (provat med pluginet aktivt 24 november 2026). På en sajt utanför våra servrar: logga in med nödkontots lösenord.
@@ -86,7 +95,7 @@ php tests/test-token.php
 php tests/test-updater.php
 ```
 
-Hela inloggningen testas mot en lokal WordPress (`tests/test-e2e.php`, 93 tester). En egen testnyckel läggs i transienten för Microsofts nycklar, så inget går mot Microsoft eller CoWeb. Uppsättning:
+Hela inloggningen testas mot en lokal WordPress (`tests/test-e2e.php`, 161 tester). Testet ställer i ordning sitt utgångsläge själv och kan köras flera gånger mot samma installation. En egen testnyckel läggs i transienten för Microsofts nycklar, så inget går mot Microsoft eller CoWeb. Uppsättning:
 
 1. Ladda ner WordPress, WP-CLI och pluginet SQLite Database Integration, och lägg `db.copy` från pluginet som `wp-content/db.php`.
 2. Länka in pluginet: `ln -s <rco-sso> wp-content/plugins/rco-sso`.
@@ -97,7 +106,7 @@ Hela inloggningen testas mot en lokal WordPress (`tests/test-e2e.php`, 93 tester
 7. Uppdateraren testas mot en låtsas-GitHub i samma mapp: skapa en testnyckel med `php scripts/ny-signeringsnyckel.php <testnyckel>` och sätt `RCO_SSO_RELEASE_PUBLIC_KEY` till den publika, `RCO_SSO_UPDATE_API` till `http://127.0.0.1:8098/release.json` och `RCO_SSO_UPDATE_DOWNLOAD_PREFIX` till `http://127.0.0.1:8098/dl/` i `wp-config.php`.
 8. `php -S 127.0.0.1:8099 -t <wordpress>` och sedan `BLOCKLIST_DIR=<tom mapp> UPDATE_KEY=<testnyckel> php tests/test-e2e.php <wordpress>`.
 
-Senast körd 2026-11-20 mot WordPress 7.1.5 och PHP 8.5: alla 93 gick igenom.
+Senast körd 2026-12-09 mot WordPress 7.2 och PHP 8.5: alla 161 gick igenom.
 
 ### Testchecklista på testsajten
 
@@ -112,11 +121,12 @@ Senast körd 2026-11-20 mot WordPress 7.1.5 och PHP 8.5: alla 93 gick igenom.
 - [ ] "Glömt lösenord" fungerar inte för personalkonto, inte heller i WooCommerce.
 - [ ] Kundens redaktör loggar in med lösenord som vanligt. Nödkontot fungerar.
 - [ ] MCP (Beaver Builder AI): revisionen står på det personliga kontot.
+- [ ] Rutan "logga in igen": låt sessionen gå ut med en sida öppen i adminpanelen, logga in via knappen i den nya fliken och kontrollera att rutan stängs.
+- [ ] Spårningen: skapa ett adminkonto som personal och kontrollera att det syns under "Ändrade av personal".
 - [ ] 30-dagarsregeln: sätt `rco_sso_last_login` och `rco_sso_linked` 31 dagar bakåt och kontrollera att MCP nekas och fungerar igen efter en SSO-inloggning.
 - [ ] Safari, Firefox med strikt spårningsskydd, Chrome och mobil.
 
 ## Kvar till v1.0
 
-- Första inloggningen mot den riktiga appregistreringen, på en testsajt.
-- Bakdörrskonton: en anställd med adminroll kan skapa ett vanligt adminkonto med eget lösenord. Det överlever spärrlistan. Pluginet registrerar inte vilka konton personalen skapar.
-- Om inloggningen visas i WordPress ruta för "logga in igen" i adminpanelen fungerar knappen troligen inte där, eftersom Microsoft inte kan visas i en ram. Behöver provas.
+- Prova rutan "logga in igen" i en riktig webbläsare mot Microsoft (se testchecklistan). Koden följer WordPress eget sätt att öppna inloggningen i en ny flik, men det går inte att prova lokalt.
+- Gå igenom testchecklistan i Safari, Firefox med strikt spårningsskydd, Chrome och mobil.
