@@ -99,6 +99,24 @@ function fresh_user( $login_or_email ) {
 	return $u;
 }
 
+// === 0. Utgångsläge ===
+// Testet ska gå att köra flera gånger mot samma installation. Inloggning kräver
+// att spärrlistan har hämtats minst en gång, och avsnitt 3 kräver att byran
+// ännu inte är kopplat till SSO.
+file_put_contents( getenv( 'BLOCKLIST_DIR' ) . '/sparrade.json', json_encode( array( 'version' => 1, 'hashes' => array(), 'dev_hosts' => array() ) ) );
+delete_transient( RCO_SSO_Blocklist::TRANSIENT );
+RCO_SSO_Blocklist::lists();
+$byran = get_user_by( 'email', 'byran@reklamco.se' );
+foreach ( array( 'rco_sso_oid', 'rco_sso_linked', 'rco_sso_last_login' ) as $meta ) {
+	delete_user_meta( $byran->ID, $meta );
+}
+wp_set_password( wp_generate_password( 24 ), $byran->ID );
+$byran->set_role( 'administrator' );
+$forsta = get_user_by( 'login', 'forsta' );
+if ( $forsta ) {
+	wp_delete_user( $forsta->ID );
+}
+
 // === 1. Knappen ===
 $r = http( 'GET', '/wp-login.php' );
 ok( 200 === $r['status'] && false !== strpos( $r['body'], 'Logga in med Reklam &amp; Co' ), 'knappen visas på inloggningssidan' );
@@ -532,6 +550,9 @@ $forsta = get_userdata( wp_insert_user( array( 'user_login' => 'forsta', 'user_e
 WP_Application_Passwords::create_new_application_password( $forsta->ID, array( 'name' => 'angriparens' ) );
 $s = start();
 list( $r ) = callback( $s, array( 'oid' => 'oid-forsta', 'preferred_username' => 'forsta@reklamco.se', 'roles' => array( 'wp.editor' ) ) );
+// Servern ändrade kontot i en annan process, och testprocessen har kontots
+// metadata i cache sedan det skapades. Läs om från databasen.
+wp_cache_flush();
 ok( '' === error_code( $r ) && array() === WP_Application_Passwords::get_user_application_passwords( $forsta->ID ), 'första kopplingen tar bort befintliga applikationslösenord', error_code( $r ) );
 
 // Indragen roll tar bort rollen från kontot.
